@@ -1,4 +1,4 @@
-const https = require("https"); // Import the https library
+const https = require("https");
 
 const myData = [
   {
@@ -22,8 +22,8 @@ const myData = [
     labels: ["Experience", "Projects"],
   },
   {
-    text: "I currently Work as a Software Engineer at Apple. I started in 2024",
-    labels: ["Experience"]
+    text: "I currently work as a Software Engineer at Apple, where I started in July 2024 — coming up on 2 years. I work in Operations, where I've driven significant AI-powered enhancements across the team. A key highlight has been architecting and shipping agentic workflows that automate and augment operational processes. I've been at the forefront of bringing LLM-based agentic flows into the org, which has had a real impact on how the team operates at scale.",
+    labels: ["Experience", "Work"],
   },
   {
     text: "I'm the lead developer and co-founder of Stag-OS, where I have supported over 14 devices with more than 100,000 downloads. It is a custom ROM developed from scratch based on AOSP. In this process, I have gained huge experience in working with servers, Linux systems, Java, GitHub CI/CD using Jenkins, and Bug reporting/reviewing through Gerrit. motivation for stag was the fact that Stag was Harry's patronus and those horns represent elegance. 'Sic Parvis Magna' is also the motto for my StagOS. StagOS website: stag-os.org.",
@@ -47,7 +47,7 @@ const myData = [
   },
   {
     text: "Clouds? Love 'em! I navigate through AWS and Google Cloud like a pro, thanks to my trusty companions Git, Jenkins, and GitHub Actions.",
-    labels: ["Skills", "Cloud Services"],
+    labels: ["Skills"],
   },
   {
     text: "tools I am comfortable with are Git, Jenkins, and GitHub Actions. I have worked on a few projects with these tools and have a good understanding of them. I automate all of my backend and frontend works using GitHub actions and all my OS releases are done using Jenkins.",
@@ -75,7 +75,7 @@ const myData = [
   },
   {
     text: "I successfully defended my Thesis titled: 'Towards Scalable Architectures in oneM2M-based Interoperability deployments in Smart Cities'. The blog by IIIT for the same is at: https://blogs.iiit.ac.in/monthly_news/v-j-s-pranavasri/ and the Thesis itself is available at: https://web2py.iiit.ac.in/research_centres/publications/download/mastersthesis.pdf.8c8d245eaff924d2.323032303132313030312d4d532d5468657369732e706466.pdf. I graduated with this defence in July 2024",
-    labels: ["Research", "Education", "Personal"]
+    labels: ["Research", "Education", "Personal"],
   },
   {
     text: "My favorite quotes include, 'Manners Maketh Man' (Heard it in Kingsman but a classic), 'Sic Parvis Magna'. 'Sic Parvis Magna' is also the motto for my StagOS. In a nutshell",
@@ -87,132 +87,90 @@ const myData = [
   },
 ];
 
-const candidateLabels = [
-  ...new Set(myData.flatMap((data) => data.labels)),
-].join(",");
+// Labels that are always off-limits
+const SENSITIVE_LABELS = ["Relationships", "Beliefs", "Health", "Mental Health", "Appearance"];
 
-const highlyPersonalLabels = [
-  "Relationships",
-  "Beliefs",
-  "Health",
-  "Mental Health",
-  "Appearance",
-];
+const ALL_LABELS = [...new Set(myData.flatMap((d) => d.labels))];
 
-async function classifyText(text, httpsPost) {
-  const api_key = process.env.HF_API_KEY;
+/**
+ * Uses Gemini to classify the user's question into relevant data labels.
+ * Returns { labels: string[], isSensitive: boolean }
+ */
+async function classifyWithGemini(userText, apiKey, httpsPost) {
+  const prompt = `You are a classifier for a personal portfolio chatbot about VJS Pranavasri.
 
-  const raw = JSON.stringify({
-    inputs: text,
-    parameters: {
-      candidate_labels: candidateLabels,
-      multi_label: true,
-    },
+Given a user's question, return a JSON object with:
+1. "labels": array of relevant labels from this list: ${JSON.stringify(ALL_LABELS)}
+2. "isSensitive": boolean — true if the question is about personal/private topics like: ${SENSITIVE_LABELS.join(", ")}
+3. "sensitiveLabel": if isSensitive is true, which sensitive category it falls under (one of: ${SENSITIVE_LABELS.join(", ")}), otherwise null
+
+Rules:
+- Always include "Contact" in labels unless clearly irrelevant
+- Pick all labels that are relevant, not just the top one
+- Return ONLY valid JSON, no markdown, no explanation
+
+User question: "${userText}"`;
+
+  const payload = JSON.stringify({
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    generationConfig: { temperature: 0, maxOutputTokens: 256 },
   });
 
-  const rawPers = JSON.stringify({
-    inputs: text,
-    parameters: {
-      candidate_labels: highlyPersonalLabels,
+  const response = await httpsPost({
+    hostname: "generativelanguage.googleapis.com",
+    path: `/v1beta/models/gemini-3-flash-preview:generateContent`,
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey,
     },
+    body: payload,
   });
 
-  const headers = {
-    "Content-Type": "application/json",
-    Authorization: "Bearer " + api_key,
-  };
+  const raw = response.data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+  const cleaned = raw.replace(/```json|```/g, "").trim();
+  return JSON.parse(cleaned);
+}
 
-  const maxRetries = 2; // Maximum number of retries
+/**
+ * Main entry: classifies the question and returns the filtered context + sensitivity info.
+ */
+async function classifyText(userText, httpsPost) {
+  const apiKey = process.env.GEMINI_API_KEY;
 
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    try {
-      // Check if the text is highly personal
-      const persRes = await httpsPost({
-        hostname: "api-inference.huggingface.co",
-        path: "/models/facebook/bart-large-mnli",
-        headers: headers,
-        body: rawPers,
-      });
+  try {
+    const { labels, isSensitive, sensitiveLabel } = await classifyWithGemini(
+      userText,
+      apiKey,
+      httpsPost
+    );
 
-      const response = await httpsPost({
-        hostname: "api-inference.huggingface.co",
-        path: "/models/facebook/bart-large-mnli",
-        headers: headers,
-        body: raw,
-      });
-
-      if (response.statusCode === 200) {
-        const result = response.data; // Access parsed data from httpsPost response
-
-        if (persRes.statusCode === 200) {
-          const persResult = persRes.data;
-          // Ensure the text is highly personal and does not fall under the other categories with high confidence
-          if (persResult.scores[0] > 0.7 && result.scores[0] < 0.7) {
-            return {
-              labels: [persResult.labels[0]],
-              text: text,
-              personal: true,
-            };
-          }
-        }
-
-        let topLabels = [];
-        for (let i = 0; i < result.labels.length; i++) {
-          if (result.scores[i] > 0.6) {
-            topLabels.push(result.labels[i]);
-          }
-        }
-
-        if (topLabels.length === 0) {
-          topLabels = result.labels.slice(0, 3);
-        }
-
-        // if still no labels, add everything
-        if (topLabels.length === 0) {
-          topLabels = candidateLabels.split(",");
-        }
-
-        if (!topLabels.includes("Contact")) {
-          topLabels.push("Contact");
-        }
-        // fetch all texts with the topLabels
-        const texts = myData.filter((data) => {
-          return data.labels.some((label) => topLabels.includes(label));
-        });
-        // Unique texts
-        const uniqueTexts = [...new Set(texts.map((text) => text.text))];
-        // Concatenate all texts
-        const concatenatedText = uniqueTexts.join(" ");
-        return {
-          labels: topLabels,
-          text: concatenatedText,
-          personal: false,
-        };
-      } else {
-        console.warn(
-          `Request failed with status ${response.statusCode}. Retrying...`
-        );
-      }
-    } catch (error) {
-      console.error("Error:", error);
+    if (isSensitive) {
+      return { isSensitive: true, sensitiveLabel, context: null };
     }
+
+    // Filter data entries matching the classified labels
+    const matchedTexts = [
+      ...new Set(
+        myData
+          .filter((d) => d.labels.some((l) => labels.includes(l)))
+          .map((d) => d.text)
+      ),
+    ];
+
+    return {
+      isSensitive: false,
+      sensitiveLabel: null,
+      context: matchedTexts.join("\n\n"),
+    };
+  } catch (err) {
+    console.error("Classification failed, falling back to full context:", err);
+    // Graceful fallback: use all data
+    return {
+      isSensitive: false,
+      sensitiveLabel: null,
+      context: myData.map((d) => d.text).join("\n\n"),
+    };
   }
-
-  console.error("Failed to classify text after retries.");
-
-  // fetch all texts with the topLabels
-  const texts = myData.filter((data) => {
-    return data.labels.some((label) => candidateLabels.includes(label));
-  });
-  // Unique texts
-  const uniqueTexts = [...new Set(texts.map((text) => text.text))];
-  // Concatenate all texts
-  const concatenatedText = uniqueTexts.join(" ");
-
-  return {
-    labels: candidateLabels.split(","),
-    text: concatenatedText,
-  };
 }
 
 module.exports = { classifyText };
