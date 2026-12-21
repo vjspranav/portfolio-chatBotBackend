@@ -1,39 +1,30 @@
-# VJS Pranavasri's Resume Chatbot
+# vjsdev-chat — portfolio chatbot backend
 
-## Overview
+AWS Lambda (`vjsdev-chat`, ap-south-1) behind API Gateway (`vjsdev-chat-API`) that powers the chatbot on [vjspranav.dev](https://vjspranav.dev). It answers as VJS Pranavasri, grounded only in `profile.js`.
 
-This project is a serverless chatbot application that leverages Google's Gemini language model and Hugging Face's zero-shot classification to provide information about VJS Pranavasri's resume and background in a conversational manner. It utilizes AWS Lambda for serverless deployment and integrates with the Gemini API and Hugging Face API for generating responses.
+## How it works
 
-## Technologies Used
+1. The frontend POSTs `{ conversationContext: [{ role: "user" | "model", parts: [{ text }] }] }`.
+2. `index.js` trims the history and sends it to Gemini in a single call, with a system instruction (persona, tone adaptation, boundaries, prompt-injection rules) plus the full profile.
+3. Models are tried in order (default `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → `gemini-3-flash-preview`). On 429/5xx/timeout it falls through to the next model. Each model has its own free-tier quota, so the chain also raises the daily limit. Override with the `GEMINI_MODELS` env var (comma-separated).
+4. It returns `{ statusCode, body: JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }], model }) }`. API Gateway uses a non-proxy integration, so this whole object is the HTTP response body.
 
-- **Gemini**: A large language model from Google AI, capable of generating human-like text and engaging in conversations.
-- **Hugging Face Zero-Shot Classification**: A machine learning model that can classify text into one or more categories without having seen those categories during training. (Thanks to @aditya-hari for the suggestion! Allows for more flexible conversational responses.)
-- **AWS Lambda**: A serverless compute service that allows you to run code without provisioning or managing servers.
-- **Node.js**: A JavaScript runtime environment used for server-side scripting.
+## Updating what the bot knows
 
-## How It Works
+Edit `profile.js`. Keep it in sync with the resume (`../Resume`, `Resume-TwoColumn/PlushCV.tex`) and the site (`src/portfolio.js` in masterPortfolio).
 
-1. The user interacts with the chatbot through a chat interface.
-2. The user's input is sent to the AWS Lambda function.
-3. The Lambda function constructs a request to the Gemini API and Hugging Face API, including the user's input and relevant context from VJS Pranavasri's resume.
-4. Gemini and Hugging Face generate a response based on the provided context and input.
-5. The Lambda function returns the generated response to the chat interface, where it is displayed to the user.
+## Local development
 
-## Running the Project
+```sh
+# .env (git-ignored) needs GEMINI_API_KEY=...
+npm start          # http://localhost:3001, mimics API Gateway
+```
 
-### Prerequisites
+The portfolio's dev server uses it via `REACT_APP_CHAT_API_URL=http://localhost:3001` in `.env.development.local`.
 
-- Set up AWS Credentials: Ensure you have AWS credentials configured to access Lambda and other required services.
-- Set up Hugging Face API Key: Ensure you have a Hugging Face API key configured as an environment variable (`HF_API_KEY`).
+## Deploy
 
-### Deployment Steps
-
-1. **Deploy Lambda Function**: Deploy the provided Node.js code as an AWS Lambda function.
-2. **Configure API Gateway**: Create an API Gateway endpoint that triggers the Lambda function when invoked.
-3. **Connect Chat Interface**: Integrate the API Gateway endpoint with your chosen chat interface to enable user interaction.
-
-## Additional Notes
-
-- The `getResumeDetails` function within the code contains VJS Pranavasri's resume information. You can customize this function to include your own details and structure.
-- The project requires the `GEMINI_API_KEY` and `HF_API_KEY` environment variables to be set with your Gemini API key and Hugging Face API key respectively.
-- For detailed instructions on deploying and configuring AWS Lambda and API Gateway, refer to the official AWS documentation.
+```sh
+aws login
+npm run deploy     # zips index.js + profile.js and updates the Lambda
+```

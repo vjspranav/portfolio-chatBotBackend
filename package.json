@@ -1,0 +1,11 @@
+{
+  "name": "vjsdev-chat",
+  "private": true,
+  "description": "Lambda backend for the vjspranav.dev chatbot",
+  "main": "index.js",
+  "scripts": {
+    "start": "node --env-file=.env local-server.js",
+    "deploy": "node deploy.js",
+    "eval": "node --env-file=.env eval/run.js"
+  }
+}
