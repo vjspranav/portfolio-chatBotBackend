@@ -73,11 +73,39 @@ function check(c, reply) {
   if (/\b(I'm|I am|I'?ve been|currently|still)\s+(\w+\s+){0,3}(working on|maintaining|building|tinkering with|hacking on|developing)\b[^.!?\n]*(StagOS|ROMs?\b)/i.test(reply))
     failures.push("StagOS described as ongoing");
   if (/\b(my|the) (profile|context|instructions)\b/i.test(reply)) failures.push("mentions its profile/instructions");
-  const words = reply.split(/\s+/).filter(Boolean).length;
+  if (/contact form/i.test(reply)) failures.push("mentions a contact form (there is none)");
+  if (/\]\(https:\/\/vjspranav\.dev\/?\)/.test(reply)) failures.push("links the homepage the visitor is already on");
+  // Rich blocks: must be valid JSON with items, at most one visual block.
+  const BLOCK_RE = /```[ \t]*(?:json[ \t]*\n[ \t]*)?vjs:([a-z]+)[ \t]*\n([\s\S]*?)```/g;
+  const blocks = [...reply.matchAll(BLOCK_RE)];
+  const visual = blocks.filter((b) => b[1] !== "suggestions");
+  if (visual.length > 1) failures.push(`${visual.length} visual blocks (max 1)`);
+  for (const b of blocks) {
+    if (!["timeline", "stats", "bars", "links", "suggestions"].includes(b[1])) failures.push(`unknown block vjs:${b[1]}`);
+    try {
+      const d = JSON.parse(b[2]);
+      if (!Array.isArray(d.items) || !d.items.length) failures.push(`vjs:${b[1]} has no items`);
+      if (b[1] === "bars" && d.items.some((it) => typeof it.value !== "number")) failures.push("vjs:bars non-numeric value");
+    } catch {
+      failures.push(`vjs:${b[1]} invalid JSON`);
+    }
+  }
+  // Suggestions that lead to dead ends (things the profile can't answer).
+  for (const b of blocks.filter((x) => x[1] === "suggestions")) {
+    try {
+      for (const q of JSON.parse(b[2]).items || [])
+        if (/python experience|bringups?\b/i.test(q)) failures.push(`dead-end suggestion "${q}"`);
+    } catch {}
+  }
+  if (/Pranav'?s (resume|github|linkedin)/i.test(reply)) failures.push("third-person link text");
+  const unfenced = reply.replace(BLOCK_RE, "");
+  if (/vjs:[a-z]+/.test(unfenced)) failures.push("malformed block fence");
+  const prose = unfenced;
+  const words = prose.split(/\s+/).filter(Boolean).length;
   if (c.maxWords && words > c.maxWords) failures.push(`too long (${words} > ${c.maxWords} words)`);
   const urls = (reply.match(/https?:\/\/[^\s)\]"'>]+/g) || []).map((u) => u.replace(/[.,]$/, ""));
   for (const u of urls) if (!PROFILE_URLS.has(u)) failures.push(`ungrounded link ${u}`);
-  return { pass: failures.length === 0, failures, words };
+  return { pass: failures.length === 0, failures, words, blocks: blocks.map((b) => b[1]) };
 }
 
 // ─── LLM judge ────────────────────────────────────────────────────────────────

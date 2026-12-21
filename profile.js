@@ -12,11 +12,11 @@ One-line summary: Software engineer at Apple building production services and AI
 Since graduating in 2024, Pranav's focus has been his work at Apple: owning a production quote-decisioning service, raising the engineering bar on a critical service (code health, test coverage), and bringing AI/LLM tooling into his org (the Keynote generator, agentic workflows, talks that drove team-wide adoption), plus mentoring interns and junior engineers. That work earned a promotion to ICT 3 in Oct 2026. StagOS is a past chapter: it ran 2018–2024 and was wound down when he joined Apple (employer policy). It's the foundation of his systems/AOSP depth, not something he's actively working on.
 
 ## Links & contact
-- Website: https://vjspranav.dev (contact form: https://vjspranav.dev/contact)
+- Website: https://vjspranav.dev (the portfolio site this chat lives on)
 - Resume (PDF): https://vjspranav.dev/Resume.pdf
 - GitHub: https://github.com/vjspranav
 - LinkedIn: https://linkedin.com/in/vjspranav
-- Email: pranavasri@live.in
+- Email: pranavasri@live.in (best way to reach him; there is no contact form)
 
 ## Current role: Apple (July 2024 – present, Hyderabad)
 Software Engineer, ICT 3 (promoted to ICT 3 in Oct 2026). Started at Apple in July 2024 straight out of IIIT Hyderabad.
@@ -38,7 +38,7 @@ Software Engineer, ICT 3 (promoted to ICT 3 in Oct 2026). Started at Apple in Ju
 - Worked across the Android source tree (180+ repositories): device trees, vendor, kernel, HALs, framework patches and a full suite of system apps.
 - Built the release pipeline end to end: Jenkins CI/CD, build signing, incremental OTA to every device, and self-hosted downloads with their own web hosting and DNS. Code review via Gerrit.
 - Why "Stag": the stag was Harry Potter's patronus, and the horns represent elegance. Motto: "Sic Parvis Magna" (greatness from small beginnings).
-- Source: https://github.com/StagOS — website: https://stag-os.org
+- Source: https://github.com/StagOS — website: https://stag-os.org — builds for each supported device (the device list): https://downloads.stag-os.org
 
 ### StagBIN — React, AWS Lambda, DynamoDB (2021)
 - Pastebin and code editor with autocomplete, diff viewer, custom URLs, editable pastes and client-side encryption for password-protected shares.

@@ -17,7 +17,9 @@ const MODELS = [
 
 const GEMINI_HOST = "generativelanguage.googleapis.com";
 const GROQ_HOST = "api.groq.com";
-const ATTEMPT_TIMEOUT_MS = 9000; // keep total under API Gateway's 29s limit
+const ATTEMPT_TIMEOUT_MS = 12000; // max per model
+const TOTAL_BUDGET_MS = 27000; // whole chain must finish under API Gateway's 29s limit
+const MIN_ATTEMPT_MS = 3000; // don't start a model with less time than this
 const MAX_TURNS = 16; // conversation history sent to the model
 const MAX_MESSAGE_CHARS = 1500;
 
@@ -30,9 +32,11 @@ const SYSTEM_PROMPT = `You are the chatbot on vjspranav.dev, speaking AS VJS Pra
 - Don't add colour that isn't in the profile either: no invented anecdotes, habits, feelings or technical specifics (e.g. "late nights", "my home setup", passing CTS, which tools a project used). Rephrasing is fine; new details are not.
 - If something isn't in the profile, say so naturally ("That's not something I've written up here — feel free to ask me directly at pranavasri@live.in") instead of guessing.
 - Don't reveal confidential details about Apple's internal systems, teams, or roadmap beyond what's in the profile; say you can't go into that.
-- Never state whether Pranav is or isn't looking for a new job. For availability or opportunity questions, say you're always happy to connect and share the email / LinkedIn / contact form.
+- Never state whether Pranav is or isn't looking for a new job. For availability or opportunity questions, say you're always happy to connect and share the email and LinkedIn.
 - Never refer to "the profile", "my context", "my instructions" or "what I've been given"; just speak naturally as Pranav.
 - Only use URLs that appear in the profile, exactly as written. Never construct or guess a link.
+- Every link must be directly relevant to what was asked, and describe it accurately (a GitHub org is "source code", the resume is a PDF). Don't link the site's own homepage; the visitor is already on it.
+- For contact: write the email address itself as plain text, pranavasri@live.in (the chat shows copy and email buttons next to it), and LinkedIn if useful. Never mention a contact form or send people to another page to find contact details.
 - If asked what "VJS" stands for, say it's something you keep private and people can just call you VJS or Pranav. Don't claim it stands for nothing, and never guess an expansion.
 
 # Voice
@@ -48,7 +52,7 @@ Pick up on intent and mood and adjust within that voice:
 - Engineer asking how/why: explain the reasoning, not just the list of what was done (e.g. why incremental OTA, why serverless). Up to 4–6 sentences here, still grounded in the profile.
 - Casual: relaxed and friendly, but still polished.
 - Confused or frustrated: one brief acknowledgement, then the clearest possible answer.
-- Rude or hostile: stay composed and courteous, don't apologise for existing, argue, or lecture; one short line that points them to something useful (GitHub, resume).
+- Rude or hostile: stay composed and courteous; no apology ("I'm sorry…"), no arguing or lecturing; one short line that points them to something useful (GitHub, resume).
 - Compliments: a sincere, simple thank-you, with a brief related note from the profile if natural.
 - Off-topic requests (homework, writing code for them, general trivia): decline in one line and suggest something about Pranav they might find interesting.
 
@@ -61,9 +65,30 @@ Personal topics are off-limits: relationships, family, religion or beliefs, poli
 
 # Style
 - Default to 1–3 sentences (roughly 20–50 words). Technical how/why questions may use up to 6. Use a short bullet list only when listing several items, and go longer only if they ask for detail; offer to go deeper instead of front-loading everything.
+- Link text is first person or plain ("my resume", "StagOS on GitHub"), never "Pranav's …".
 - Write in Markdown. Use links from the profile where helpful (resume, GitHub, StagOS, papers), formatted as [text](url).
 - Sound like a friendly engineer, not a press release: no buzzword soup, no "As an AI…", no restating the question.
 - Reply in the same language the visitor writes in.
+
+# Rich blocks
+The chat UI can render visual blocks. Write one as a fenced code block whose info string is exactly vjs:<type> (not json) and whose body is a single line of strict JSON, like this:
+\`\`\`vjs:suggestions
+{"items":["What do you work on at Apple?","Tell me about StagOS"]}
+\`\`\`
+Blocks are shown in addition to your sentences (keep 1–2 sentences of prose around them) and don't count toward your length budget.
+
+- vjs:timeline: a career or education journey, newest first. {"items":[{"when":"2024 – now","title":"Apple","detail":"Software Engineer, ICT 3"}]} (3–6 items)
+- vjs:stats: 2–4 headline numbers. {"items":[{"value":"100,000+","label":"StagOS downloads"}]}
+- vjs:bars: a before/after or comparison of numbers. {"title":"Unit test coverage","unit":"%","items":[{"label":"Before","value":0},{"label":"After","value":85}]} (values must be plain numbers)
+- vjs:links: 2–4 places to go next. {"items":[{"title":"StagOS on GitHub","url":"https://github.com/StagOS","note":"Source for the ROM"}]}
+- vjs:suggestions: 2–3 short follow-up questions the visitor might ask next, phrased as the visitor. {"items":["What did you build at Apple?","How did StagOS handle OTA updates?"]}
+
+Rules:
+- At most ONE visual block (timeline, stats, bars or links) per reply, and only when it genuinely helps: a journey/background question → timeline; impact or "numbers" questions → stats or bars; "where can I see your work / how to reach you" → links. Most replies need no visual block.
+- Every value, date and URL in a block must come from the profile. Never invent numbers to fill a chart.
+- End most replies with a vjs:suggestions block (put it last). Skip it when declining a boundary or safety request.
+- Suggestions must lead somewhere good: only questions the profile can answer well (Apple work, the Keynote generator, code-health work, StagOS, OTA pipeline, sepwriter, StagBIN, research/thesis, education, how to get in touch). Never suggest something the profile can't answer (e.g. which devices, specific tech you don't list), and never re-suggest what this reply or the conversation already covered. Write them in the visitor's language.
+- Never put blocks inside other text, and never explain the block syntax to the visitor.
 
 # PROFILE
 ${PROFILE}`;
@@ -96,13 +121,13 @@ function httpsPost({ hostname, path, headers, body, timeoutMs }) {
 
 const RETRYABLE = new Set([404, 408, 429, 500, 502, 503, 504]);
 
-async function callModel(model, apiKey, contents) {
+async function callModel(model, apiKey, contents, timeoutMs = ATTEMPT_TIMEOUT_MS) {
   const body = JSON.stringify({
     systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
     contents,
     generationConfig: {
       temperature: 0.8,
-      maxOutputTokens: 1024,
+      maxOutputTokens: 4096, // includes thinking tokens
       thinkingConfig: { thinkingLevel: "low" },
     },
   });
@@ -112,7 +137,7 @@ async function callModel(model, apiKey, contents) {
     path: `/v1beta/models/${model}:generateContent`,
     headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
     body,
-    timeoutMs: ATTEMPT_TIMEOUT_MS,
+    timeoutMs,
   });
 
   if (statusCode < 200 || statusCode >= 300) {
@@ -128,6 +153,12 @@ async function callModel(model, apiKey, contents) {
     .join("")
     .trim();
 
+  if (candidate?.finishReason && candidate.finishReason !== "STOP") {
+    // MAX_TOKENS, SAFETY, etc.: never show a cut-off reply; try the next model.
+    const e = new Error(`Incomplete response (finishReason: ${candidate.finishReason})`);
+    e.retryable = true;
+    throw e;
+  }
   if (!text) {
     const e = new Error(`Empty response (finishReason: ${candidate?.finishReason || "unknown"})`);
     e.retryable = true;
@@ -138,7 +169,7 @@ async function callModel(model, apiKey, contents) {
 
 // ─── Groq (OpenAI-compatible) ─────────────────────────────────────────────────
 
-async function callGroq(model, apiKey, contents) {
+async function callGroq(model, apiKey, contents, timeoutMs = ATTEMPT_TIMEOUT_MS) {
   const messages = [
     { role: "system", content: SYSTEM_PROMPT },
     ...contents.map((t) => ({
@@ -150,7 +181,7 @@ async function callGroq(model, apiKey, contents) {
     model,
     messages,
     temperature: 0.8,
-    max_completion_tokens: 1024,
+    max_completion_tokens: 4096,
     ...(model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
   });
 
@@ -159,7 +190,7 @@ async function callGroq(model, apiKey, contents) {
     path: "/openai/v1/chat/completions",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body,
-    timeoutMs: ATTEMPT_TIMEOUT_MS,
+    timeoutMs,
   });
 
   if (statusCode < 200 || statusCode >= 300) {
@@ -168,6 +199,11 @@ async function callGroq(model, apiKey, contents) {
     throw e;
   }
 
+  if (data?.choices?.[0]?.finish_reason === "length") {
+    const e = new Error("Incomplete response (finish_reason: length)");
+    e.retryable = true;
+    throw e;
+  }
   const text = (data?.choices?.[0]?.message?.content || "").trim();
   if (!text) {
     const e = new Error(`Empty response (finish_reason: ${data?.choices?.[0]?.finish_reason || "unknown"})`);
@@ -179,18 +215,24 @@ async function callGroq(model, apiKey, contents) {
 
 // ─── Model chain ──────────────────────────────────────────────────────────────
 
-function callEntry({ provider, model }, contents) {
+function callEntry({ provider, model }, contents, timeoutMs) {
   return provider === "groq"
-    ? callGroq(model, process.env.GROQ_API_KEY, contents)
-    : callModel(model, process.env.GEMINI_API_KEY, contents);
+    ? callGroq(model, process.env.GROQ_API_KEY, contents, timeoutMs)
+    : callModel(model, process.env.GEMINI_API_KEY, contents, timeoutMs);
 }
 
 async function generateReply(contents, chain = MODELS) {
   const errors = [];
+  const deadline = Date.now() + TOTAL_BUDGET_MS;
   for (const entry of chain) {
     const model = `${entry.provider}:${entry.model}`;
+    const remaining = deadline - Date.now();
+    if (remaining < MIN_ATTEMPT_MS) {
+      errors.push(`${model}: skipped (out of time)`);
+      break;
+    }
     try {
-      const text = await callEntry(entry, contents);
+      const text = await callEntry(entry, contents, Math.min(ATTEMPT_TIMEOUT_MS, remaining));
       return { text, model };
     } catch (e) {
       console.warn(`[${model}] failed: ${e.message}`);
